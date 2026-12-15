@@ -1,0 +1,44 @@
+{
+  "name": "ixmiqora-calc",
+  "version": "2.2.1",
+  "private": true,
+  "description": "Ixmiqora Calc v2 \u2014 fully static, offline-vendored stack: custom SASS, jQuery, Bootstrap Icons, sql.js, animate.css, anime.js. PWA-ready.",
+  "type": "module",
+  "scripts": {
+    "build": "npm run build:css && npm run build:js",
+    "build:css": "sass src/sass/main.scss assets/css/main.css --no-source-map --style=compressed",
+    "build:js": "node tools/build.mjs",
+    "watch": "node tools/watch.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "serve": "node tools/serve.mjs",
+    "start": "npm run build && npm run serve",
+    "qa": "npm run typecheck && npm run test && npm run build",
+    "dev": "vite",
+    "build:vite": "vite build",
+    "preview": "vite preview --port 3000"
+  },
+  "devDependencies": {
+    "@types/jquery": "^3.5.32",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.25.0",
+    "sass": "^1.83.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0",
+    "vite": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "author": "Kavin Eksith",
+  "license": "MIT",
+  "homepage": "https://github.com/kavineksith/ixmiqora-calc#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kavineksith/ixmiqora-calc.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kavineksith/ixmiqora-calc/issues"
+  }
+}

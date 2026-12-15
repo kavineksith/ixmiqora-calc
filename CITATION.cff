@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use Ixmiqora Calc in your work, please cite it as below."
+title: "Ixmiqora Calc"
+type: software
+authors:
+  - family-names: "Eksith"
+    given-names: "Kavin"
+repository-code: "https://github.com/kavineksith/ixmiqora-calc"
+version: "2.2.1"
+date-released: "2026-12-11"
+license: MIT
+keywords:
+  - calculator
+  - scientific
+  - programmer
+  - statistics
+  - unit-conversion
+  - jquery
+  - sql.js
+  - pwa
+  - offline-first
+  - typescript

@@ -1,0 +1,17 @@
+# private: true — not published to npm. Kept for parity with the GitHub list.
+src/
+engine/
+tests/
+tools/
+.github/
+*.md
+!README.md
+!LICENSE
+!CHANGELOG.md
+vite.config.mjs
+tsconfig.json
+vitest.config.ts
+.editorconfig
+.nvmrc
+dist/
+node_modules/
