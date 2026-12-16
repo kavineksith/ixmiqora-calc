@@ -44,23 +44,45 @@
   &.variant-number {
     color: var(--calc-text);
     background: var(--calc-btn);
+
+    &:hover {
+      background: var(--calc-btn-hover);
+    }
   }
   &.variant-operator {
     color: var(--calc-btn-operator-fg);
     background: var(--calc-btn-operator);
     font-weight: 600;
+
+    &:hover {
+      // Slightly darken the operator fill for a clear hover affordance,
+      // without losing contrast against its foreground.
+      background: color-mix(in srgb, var(--calc-btn-operator) 88%, #000);
+    }
   }
   &.variant-function {
     color: var(--calc-text);
     background: var(--calc-btn-function);
+
+    &:hover {
+      background: var(--calc-btn-hover);
+    }
   }
   &.variant-memory {
     color: var(--calc-btn-memory-fg);
     background: var(--calc-btn-memory);
+
+    &:hover {
+      background: color-mix(in srgb, var(--calc-btn-memory) 88%, #000);
+    }
   }
   &.variant-destructive {
     color: var(--calc-btn-destructive-fg);
     background: var(--calc-btn-destructive);
+
+    &:hover {
+      background: color-mix(in srgb, var(--calc-btn-destructive) 88%, #000);
+    }
   }
 }
 
@@ -76,7 +98,7 @@
   min-height: max(2.75rem, 44px);
 
   &:hover {
-    background: var(--calc-btn);
+    background: var(--calc-btn-hover);
   }
 }
 

@@ -103,7 +103,12 @@ export function themeConfigToCssVars(config: ThemeConfigurationLike | null | und
   const vars: Record<string, string> = {
     "--calc-bg": c.background ?? FALLBACK_COLORS.background,
     "--calc-surface": c.button ?? FALLBACK_COLORS.button,
-    "--calc-btn": c.buttonHover ?? c.button ?? FALLBACK_COLORS.buttonHover,
+    // Base button background uses the theme's button color (e.g. #ffffff in
+    // Light); the dedicated hover variable below carries buttonHover.
+    "--calc-btn": c.button ?? FALLBACK_COLORS.button,
+    // Hover background for number/function keys. Falls back to a slightly
+    // darkened button tint when the theme did not specify buttonHover.
+    "--calc-btn-hover": c.buttonHover ?? FALLBACK_COLORS.buttonHover,
     "--calc-btn-operator": c.operator ?? FALLBACK_COLORS.operator,
     "--calc-btn-operator-fg": c.operatorForeground ?? FALLBACK_COLORS.operatorForeground,
     "--calc-btn-function": c.secondary ?? FALLBACK_COLORS.secondary,
