@@ -20,7 +20,7 @@
     "preview": "vite preview --port 3000"
   },
   "devDependencies": {
-    "@types/jquery": "^3.5.32",
+    "@types/jquery": "^4.0.1",
     "@types/node": "^22.20.8",
     "esbuild": "^0.25.0",
     "sass": "^1.83.0",
