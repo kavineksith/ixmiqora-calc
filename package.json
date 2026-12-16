@@ -22,7 +22,7 @@
   "devDependencies": {
     "@types/jquery": "^3.5.32",
     "@types/node": "^22.20.8",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "sass": "^1.83.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0",
