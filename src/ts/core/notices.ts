@@ -1,5 +1,5 @@
 // src/ts/core/notices.ts
-// Third-party software inventory for v2.2.1 — the single source of truth
+// Third-party software inventory for v2.3.0 — the single source of truth
 // rendered by Settings → About and mirrored in THIRD_PARTY_NOTICES.md.
 //
 // Kept-in-sync guarantees (enforced by tests/app/notices.test.ts):
@@ -28,7 +28,7 @@ export interface ThirdPartyGroup {
 }
 
 export const APP_NAME = "Ixmiqora";
-export const APP_VERSION = "2.2.1";
+export const APP_VERSION = "2.3.0";
 
 /** Ixmiqora's own license. */
 export const IXMIQORA_LICENSE = {

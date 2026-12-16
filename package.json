@@ -1,6 +1,6 @@
 {
   "name": "ixmiqora-calc",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "private": true,
   "description": "Ixmiqora Calc v2 \u2014 fully static, offline-vendored stack: custom SASS, jQuery, Bootstrap Icons, sql.js, animate.css, anime.js. PWA-ready.",
   "type": "module",

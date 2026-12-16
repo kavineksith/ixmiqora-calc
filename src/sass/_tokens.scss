@@ -25,6 +25,14 @@
   --muted-foreground: #71717a;
   --accent: #f4f4f5;
   --accent-foreground: #27272a;
+  // Hover/focus fill for chrome controls (navbar buttons, dropdown & select
+  // menu items, dialog/sheet actions, toast close). --accent (#f4f4f5) is
+  // nearly invisible on the #ffffff chrome/popover background, so hovers
+  // read as "only the dark text changes". --hover is a clearly visible
+  // neutral tint derived from the foreground so it stays correct on any
+  // chrome background (mirrors the dedicated --calc-btn-hover fix).
+  --hover: color-mix(in srgb, var(--foreground) 12%, var(--background));
+  --hover-foreground: var(--foreground);
   --destructive: #dc2626;
   --border: #e4e4e7;
   --input: #e4e4e7;

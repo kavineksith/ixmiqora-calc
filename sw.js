@@ -1,4 +1,4 @@
-// sw.js — Ixmiqora v2.2.1 service worker.
+// sw.js — Ixmiqora v2.3.0 service worker.
 //
 // v2.x is a fully static PWA: there is no server and no /api/* to skip.
 // Everything the app needs — vendor libs (incl. the sql.js WASM binary),
@@ -11,8 +11,23 @@
 //     clients cannot be served stale chunks forever);
 //   - only same-origin requests are intercepted — cross-origin subresources
 //     pass through untouched (there are none by design, but the guard stays).
+//
+// v2.3.0 fixes (the "fix never applied" bug):
+//   - APP_VERSION bumped so the browser detects a byte-changed worker,
+//     installs the new one, and on activate DELETES the old cache (which
+//     held the stale main.css/app.js). Previously the worker never changed,
+//     so it never reinstalled and served the old precached CSS forever.
+//   - Static assets now use STALE-WHILE-REVALIDATE: respond from cache
+//     instantly (offline-friendly) but ALWAYS fetch the fresh copy in the
+//     background and swap it in. A future CSS/JS edit is therefore picked
+//     up on the NEXT reload instead of being pinned forever.
+//   - Navigations remain cache-first (the shell is offline-only), but a
+//     network-first fallback with cache write-through keeps the shell fresh.
+//   - On activate, claim clients immediately so the new worker controls
+//     the page without a second reload; the page listens for controllerchange
+//     and reloads once, so users see the fix on the first reload.
 
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "2.3.0";
 const CACHE_NAME = `ixmiqora-${APP_VERSION}`;
 
 // The full app shell (all runtime dependencies are vendored offline).
@@ -91,9 +106,9 @@ self.addEventListener("fetch", (event) => {
   // INT-07: cross-origin requests are never intercepted.
   if (url.origin !== self.location.origin) return;
 
-  // Navigations: cache-first for the app shell (the app is fully offline —
-  // the network adds nothing; a stale-online page would only risk showing
-  // an older version than the cached one).
+  // Navigations: cache-first for the app shell (the app is fully offline),
+  // with a network-first write-through so a freshly published index.html is
+  // captured for next time.
   if (req.mode === "navigate") {
     event.respondWith(
       caches
@@ -112,28 +127,39 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets: cache-first, then network (and cache the response).
+  // Static assets: STALE-WHILE-REVALIDATE.
+  // - Respond instantly from cache (offline-friendly, no flicker).
+  // - ALWAYS fetch a fresh copy in the background; if it differs, swap it
+  //   into the cache. This is what makes a CSS/JS edit actually reach
+  //   returning users on the next reload — the old pure cache-first policy
+  //   pinned the precached bytes forever (the root cause of the reported
+  //   "fix not applied" bug).
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req)
-        .then((res) => {
-          if (res.ok && res.type === "basic") {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(
-          () =>
-            // Cache miss AND network failure: a valid error Response (never
-            // undefined — respondWith(undefined) throws a TypeError).
-            new Response("Offline and not cached", {
-              status: 503,
-              headers: { "Content-Type": "text/plain; charset=utf-8" },
-            }),
-        );
-    }),
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(req).then((cached) => {
+        const networkFetch = fetch(req)
+          .then((res) => {
+            if (res && res.ok && res.type === "basic") {
+              cache.put(req, res.clone());
+            }
+            return res;
+          })
+          .catch(
+            () =>
+              // Network failed AND nothing cached: a valid error Response
+              // (never undefined — respondWith(undefined) throws).
+              cached ||
+              new Response("Offline and not cached", {
+                status: 503,
+                headers: { "Content-Type": "text/plain; charset=utf-8" },
+              }),
+          );
+        // Serve stale immediately; the network promise updates the cache
+        // for next time. When there is no cache yet, networkFetch resolves
+        // straight to the live response.
+        return cached || networkFetch;
+      }),
+    ),
   );
 });
 

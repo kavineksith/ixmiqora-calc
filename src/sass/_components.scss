@@ -169,11 +169,17 @@
   &--outline {
     border: 1px solid var(--border);
     background: var(--background);
+    // The .btn base sets color: var(--primary-foreground) (#fafafa, near
+    // white) to pair with its dark primary fill. An outline button has a
+    // WHITE background, so it MUST override color to the dark foreground —
+    // otherwise the label/icon renders white-on-white and is invisible
+    // until hover (the navbar Theme/History/Settings buttons).
+    color: var(--foreground);
     box-shadow: var(--shadow-xs);
 
     &:hover {
-      background: var(--accent);
-      color: var(--accent-foreground);
+      background: var(--hover);
+      color: var(--hover-foreground);
     }
   }
 
@@ -185,9 +191,17 @@
     box-shadow: none;
 
     &:hover {
-      background: var(--accent);
-      color: var(--accent-foreground);
+      background: var(--hover);
+      color: var(--hover-foreground);
     }
+  }
+
+  // Keyboard focus ring for every button variant (navbar icon buttons,
+  // dialog footer actions, etc.). Previously only calc keys had one, so
+  // tabbing through the chrome showed no focus affordance.
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   &--sm {
@@ -349,7 +363,7 @@
     transition: border-color var(--speed-fast);
 
     &:hover:not([disabled]) {
-      background: var(--accent);
+      background: var(--hover);
     }
 
     &:focus-visible,
@@ -411,7 +425,7 @@
 
     &:hover,
     &.is-highlighted {
-      background: var(--accent);
+      background: var(--hover);
     }
 
     &.is-selected {
@@ -541,8 +555,9 @@
     white-space: nowrap;
     color: var(--muted-foreground);
 
-    &:hover {
+    &:hover:not(.is-active) {
       color: var(--foreground);
+      background: var(--hover);
     }
 
     &.is-active {

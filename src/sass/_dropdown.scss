@@ -39,7 +39,8 @@
 
     &:hover,
     &:focus-visible {
-      background: var(--accent);
+      background: var(--hover);
+      color: var(--hover-foreground);
     }
 
     &__swatch {

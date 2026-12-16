@@ -273,10 +273,33 @@ $(() => {
   // ---- service worker (offline shell) ----
   if ("serviceWorker" in navigator) {
     const registerSw = () => {
-      navigator.serviceWorker.register("/sw.js").catch(() => {
+      navigator.serviceWorker.register("/sw.js").then((reg) => {
+        // A new worker is waiting to activate. Tell it to skip waiting so it
+        // takes control immediately (which then fires controllerchange below).
+        reg.waiting?.postMessage("SKIP_WAITING");
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "installed" && reg.waiting) {
+              reg.waiting.postMessage("SKIP_WAITING");
+            }
+          });
+        });
+      }).catch(() => {
         // SW registration is best-effort; ignore failures.
       });
     };
+    // When a new worker takes control (after skipWaiting), reload once so the
+    // user immediately sees the freshly cached CSS/JS — no second manual
+    // reload needed. Guarded so it only fires for an actual controller swap,
+    // not the very first install (where there is no previous controller).
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    });
     // register immediately when the page already finished loading (late
     // boot), otherwise on the load event.
     if (document.readyState === "complete") registerSw();
