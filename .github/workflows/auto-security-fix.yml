@@ -1,22 +1,37 @@
 # Auto Security Fix — fully autonomous dependency vulnerability remediation.
 #
-# What it does (no human in the loop):
-#   1. Detects every npm vulnerability in one pass (npm audit).
-#   2. Fixes them all at once: npm audit fix + targeted installs for any
-#      remaining fixable advisory (including semver-major bumps).
-#   3. Commits everything to a single dedicated branch.
-#   4. Runs the project's own CI commands (typecheck + test + build) inline,
-#      so a PR is only ever opened when the change is locally green.
-#   5. Opens (or updates) one PR and enables auto-merge (squash + delete branch).
-#      GitHub merges it automatically the moment the PR's required CI passes.
-#   6. If validation fails, opens a tracking issue instead of merging — the
-#      repository still never blocks on a person mid-flow.
+# REQUIREMENT this workflow enforces:
+#   Exactly ONE pull request containing ALL security patches, ZERO merge
+#   conflicts, no human in the loop.
+#
+# How the single-PR / zero-conflict guarantee is achieved:
+#   1. One persistent branch `bot/auto-security-fix`. Every run resets it
+#      hard to latest `origin/main` BEFORE applying any fix, so the branch is
+#      always a clean rebase of main -> it can never conflict with main.
+#   2. Every npm vulnerability found in one `npm audit` pass is fixed TOGETHER
+#      on that single branch (npm audit fix x2 -> npm update -> targeted
+#      installs for any remaining fixable advisory, incl. semver-major).
+#      => all patches live in ONE commit on ONE branch.
+#   3. Exactly one PR exists for `bot/auto-security-fix -> main` at any time:
+#      created on first run, edited in place on every later run.
+#   4. After the batched PR is green and pushed, every open Dependabot PR
+#      whose fix is ALREADY covered by the batched branch is CLOSED (superseded
+#      by the batched PR). Safe rule: a Dependabot PR is only closed when its
+#      package is no longer present in `npm audit` after the batched fix, OR
+#      when the audit is fully clean (covers grouped Dependabot PRs).
+#      => Dependabot's separate PRs do not pile up; the batched PR is the sole
+#      open security PR. This is what kills the "20+ PRs / conflicts" problem.
+#   5. Auto-merge (squash + delete branch) is enabled on the single PR; GitHub
+#      merges it the instant required CI turns green.
+#   6. If validation fails, the batched branch is NOT pushed (it is reset back
+#      to main), no Dependabot PR is closed, and a tracking issue is opened
+#      instead. The repo never blocks on a person mid-flow.
 #
 # Trigger: daily at 06:00 UTC + manual "Run workflow" button.
 # Required repo settings (see README / guide):
-#   - Settings → Actions → General → Workflow permissions = "Read and write"
+#   - Settings -> Actions -> General -> Workflow permissions = "Read and write"
 #     AND tick "Allow GitHub Actions to create and approve pull requests".
-#   - Settings → General → Pull Requests → tick "Allow auto-merge".
+#   - Settings -> General -> Pull Requests -> tick "Allow auto-merge".
 #   - Branch protection on `main`: do NOT require reviewer approval
 #     (required status checks are fine and recommended).
 
@@ -58,8 +73,14 @@ jobs:
           git config --global user.name  "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Create / reset fix branch
-        run: git checkout -B bot/auto-security-fix
+      - name: Fetch latest main + reset fix branch to main (zero-conflict base)
+        run: |
+          git fetch origin main --depth=1
+          # Always start the fix branch from the latest main so it is a clean
+          # rebase every run -> it can never carry stale diffs or conflict
+          # with main. Force-create ignores any stale local branch.
+          git checkout -B bot/auto-security-fix origin/main
+          git reset --hard origin/main
 
       - name: Install dependencies
         run: npm ci || npm install
@@ -73,7 +94,7 @@ jobs:
           echo "high=$(node -p "try{require('./audit-before.json').metadata.vulnerabilities.high}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
           echo "critical=$(node -p "try{require('./audit-before.json').metadata.vulnerabilities.critical}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
 
-      - name: Apply all fixes at once
+      - name: Apply ALL fixes at once (single branch, single commit)
         id: fix
         run: |
           set +e
@@ -107,10 +128,12 @@ jobs:
             }
           }
           NODE
-          # Final audit snapshot.
+          # Final audit snapshot on the fixed branch.
           npm audit --json > audit-after.json || true
-          echo "total=$(node -p "try{require('./audit-after.json').metadata.vulnerabilities.total}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
           echo "remaining=$(node -p "try{require('./audit-after.json').metadata.vulnerabilities.total}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+          # Comma-joined lowercase list of packages STILL vulnerable after the
+          # batched fix. Used to decide which Dependabot PRs are safe to close.
+          echo "remaining_pkgs=$(node -p "try{Object.keys(require('./audit-after.json').vulnerabilities||{}).join(',').toLowerCase()}catch{''}" 2>/dev/null || echo '')" >> "$GITHUB_OUTPUT"
 
       - name: Detect dependency changes
         id: diff
@@ -125,9 +148,10 @@ jobs:
         id: validate
         if: steps.diff.outputs.changed == 'true'
         continue-on-error: true
-        run: npm run qa
+        run: |
+          npm run qa
 
-      - name: Commit & push fix branch
+      - name: Commit & push single fix branch
         if: steps.diff.outputs.changed == 'true' && steps.validate.outcome == 'success'
         run: |
           git add package.json package-lock.json
@@ -135,19 +159,28 @@ jobs:
 
           - vulnerabilities before: ${{ steps.before.outputs.total }} (critical=${{ steps.before.outputs.critical }}, high=${{ steps.before.outputs.high }})
           - vulnerabilities after:  ${{ steps.fix.outputs.remaining }}
-          - generated by Auto Security Fix workflow"
+          - generated by Auto Security Fix workflow
+          - single PR: all patches batched on bot/auto-security-fix"
+          # Force-with-lease is safe: the branch is always rebuilt from latest
+          # main, so this just replaces the previous batched state.
           git push --force-with-lease origin bot/auto-security-fix
 
-      - name: Open / update PR + enable auto-merge
+      - name: Ensure exactly ONE PR + enable auto-merge
+        id: pr
         if: steps.diff.outputs.changed == 'true' && steps.validate.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           {
-            echo "## 🔒 Automated security dependency update"
+            echo "## Auto security dependency update (single batched PR)"
             echo ""
-            echo "This PR was created automatically by the **Auto Security Fix** workflow."
-            echo "All npm vulnerabilities found in one audit pass were fixed together on a single branch."
+            echo "This PR is created and maintained automatically by the **Auto Security Fix** workflow."
+            echo "ALL npm vulnerabilities found in one audit pass are fixed together on this single branch."
+            echo ""
+            echo "### Single-PR guarantee"
+            echo "- Every security patch lives in this one PR (no per-advisory PRs)."
+            echo "- The branch is reset to latest \`main\` on every run, so it never conflicts with \`main\`."
+            echo "- Open Dependabot PRs whose fixes are already covered here are auto-closed as superseded."
             echo ""
             echo "| Metric | Value |"
             echo "|---|---|"
@@ -155,35 +188,82 @@ jobs:
             echo "| Vulnerabilities after  | ${{ steps.fix.outputs.remaining }} |"
             echo ""
             echo "### Validation"
-            echo "- \`npm run qa\` (typecheck + vitest + build) passed locally before this PR was opened."
-            echo "- The repo's normal CI (Node 20 & 22 matrix) will re-run on this PR."
+            echo "- `npm run qa` (typecheck + vitest + build) passed locally before this PR was opened."
+            echo "- The repo's normal CI will re-run on this PR."
             echo ""
             echo "### What happens next"
-            echo "Auto-merge (squash, delete branch) is enabled. GitHub will merge this PR into \`main\`"
+            echo "Auto-merge (squash, delete branch) is enabled. GitHub merges this PR into \`main\`"
             echo "the instant the required CI checks turn green — no manual approval needed."
             echo ""
             echo "After merge, GitHub re-scans the dependency graph and Dependabot alerts for the"
-            echo "fixed packages auto-resolve. A separate \`Close Resolved Security Issues\` workflow"
-            echo "also closes any open GitHub issues labelled \`security\`/\`dependencies\` once the audit is clean."
+            echo "fixed packages auto-resolve. The \`Close Resolved Security Issues\` workflow also"
+            echo "closes any open GitHub issues labelled \`security\`/\`dependencies\` once the audit is clean."
           } > pr-body.md
 
           PR_NUMBER=$(gh pr list --head bot/auto-security-fix --base main --state open --json number --jq '.[0].number')
           if [ -z "$PR_NUMBER" ]; then
-            PR_NUMBER=$(gh pr create \
+            gh pr create \
               --base  main \
               --head  bot/auto-security-fix \
               --title "chore(security): auto-fix npm vulnerabilities" \
               --body-file pr-body.md \
-              --label security --label dependencies --label automated)
+              --label security --label dependencies --label automated
             PR_NUMBER=$(gh pr list --head bot/auto-security-fix --base main --state open --json number --jq '.[0].number')
           else
             gh pr edit "$PR_NUMBER" --body-file pr-body.md
           fi
           echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
 
-          # Mark the PR for auto-merge. GitHub completes it once checks pass.
+          # Mark the single PR for auto-merge. GitHub completes it once checks pass.
           gh pr merge "$PR_NUMBER" --auto --squash --delete-branch || \
             gh pr merge "$PR_NUMBER" --squash --delete-branch || true
+
+      - name: Close Dependabot PRs superseded by this single batched PR
+        if: steps.diff.outputs.changed == 'true' && steps.validate.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Collapse the Dependabot PR pile-up: any open Dependabot PR whose
+          # fix is ALREADY covered by the batched branch is closed as
+          # superseded, so only ONE security PR stays open.
+          #
+          # Safe rule (we never lose an unfixed patch):
+          #   - single-package Dependabot PR ("Bump X from A to B"): close only
+          #     if X is NOT in the post-fix remaining-vulnerable package list.
+          #   - grouped Dependabot PR (no "from ... to" in title): close only
+          #     if the post-fix audit is fully clean (remaining == 0).
+          REMAINING_PKGS="${{ steps.fix.outputs.remaining_pkgs }}"
+          REMAINING_TOTAL="${{ steps.fix.outputs.remaining }}"
+          BATCH_PR="${{ env.PR_NUMBER }}"
+          [ -n "$BATCH_PR" ] || exit 0
+          echo "Batched PR: #$BATCH_PR | remaining vulnerable pkgs: [$REMAINING_PKGS] (total=$REMAINING_TOTAL)"
+
+          for pr in $(gh pr list --author "app/dependabot" --state open --label dependencies --json number --jq '.[].number'); do
+            [ -n "$pr" ] || continue
+            title=$(gh pr view "$pr" --json title --jq '.title')
+            # Single-package PR? Dependabot title: "Bump X from A to B in /"
+            pkg=$(printf '%s' "$title" | grep -oiE 'bump [^ ]+ from' | sed -E 's/[Bb]ump ([^ ]+) from/\1/i' | tr -d ' ')
+            if [ -n "$pkg" ]; then
+              case ",$REMAINING_PKGS," in
+                *",$pkg,"*) echo "keep Dependabot PR #$pr ($pkg still vulnerable)"; continue ;;
+              esac
+            else
+              # Grouped PR: only safe to close when everything is fixed.
+              [ "$REMAINING_TOTAL" = "0" ] || { echo "keep grouped Dependabot PR #$pr (vulns remain)"; continue; }
+            fi
+            echo "close Dependabot PR #$pr as superseded by #$BATCH_PR"
+            gh pr comment "$pr" --body "Superseded by #$BATCH_PR — all security fixes are batched into that single PR. Closing so exactly one security PR stays open." || true
+            gh pr close "$pr" --delete-branch || true
+          done
+
+      - name: Roll back fix branch on validation failure (keep main clean)
+        if: steps.diff.outputs.changed == 'true' && steps.validate.outcome != 'success'
+        run: |
+          # Do NOT push a broken batched branch. Reset locally so the remote
+          # bot/auto-security-fix (if any) is left untouched / stale-free.
+          git checkout main || git checkout -B main origin/main
+          git branch -D bot/auto-security-fix 2>/dev/null || true
+          echo "Validation failed; batched branch was NOT pushed. main left untouched."
 
       - name: Open tracking issue on validation failure
         if: steps.diff.outputs.changed == 'true' && steps.validate.outcome != 'success'
@@ -191,10 +271,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           {
-            echo "## ⚠️ Auto Security Fix — validation failed"
+            echo "## Auto Security Fix — validation failed"
             echo ""
-            echo "The workflow patched vulnerabilities but \`npm run qa\` did not pass, so the change was **not merged**."
-            echo "The fix is staged on branch \`bot/auto-security-fix\` for manual inspection."
+            echo "The workflow patched vulnerabilities but `npm run qa` did not pass, so the change was **not merged** and no Dependabot PR was closed."
+            echo "The fix attempt is discarded; the next run will try again from a clean main."
             echo ""
             echo "| Metric | Value |"
             echo "|---|---|"
@@ -217,3 +297,4 @@ jobs:
           echo "- Vulnerabilities after:  ${{ steps.fix.outputs.remaining }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Dependency changes:     ${{ steps.diff.outputs.changed }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Validation:             ${{ steps.validate.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Single batched PR:      ${{ env.PR_NUMBER }}" >> "$GITHUB_STEP_SUMMARY"

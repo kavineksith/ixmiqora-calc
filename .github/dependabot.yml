@@ -1,10 +1,12 @@
 version: 2
 # Dependabot keeps day-to-day dependency hygiene and stops alert pile-up by
-# grouping advisories into one PR. The Auto Security Fix workflow is the
-# autonomous "fix everything at once + auto-merge" layer on top of this.
+# grouping advisories into a single PR. The Auto Security Fix workflow is the
+# autonomous "fix everything at once + auto-merge" layer on top of this, AND it
+# closes any Dependabot PR whose fix is already covered by the batched branch —
+# so only ONE security PR is ever open at a time.
 #
 # Remember to also enable Dependabot security updates once in the repo:
-#   Settings → Code security → Dependabot security updates = On
+#   Settings -> Code security -> Dependabot security updates = On
 updates:
   - package-ecosystem: "npm"
     directory: "/"
