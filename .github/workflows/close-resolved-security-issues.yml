@@ -1,0 +1,69 @@
+# Close Resolved Security Issues — runs after the Auto Security Fix workflow
+# completes (and weekly as a backstop). Re-audits `main`; if no vulnerabilities
+# remain, it auto-closes any open GitHub issues labelled `security` or
+# `dependencies`, posting a short reason. Best-effort; never fails the run.
+#
+# Note: Dependabot security alerts auto-resolve on their own once the fixed
+# dependency version is gone from the lockfile (GitHub re-scans after merge).
+# This workflow additionally tidies up manually-opened GitHub issues.
+
+name: Close Resolved Security Issues
+
+on:
+  workflow_run:
+    workflows: ["Auto Security Fix"]
+    types: [completed]
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+  actions: read
+
+jobs:
+  close-resolved:
+    runs-on: ubuntu-latest
+    if: github.repository == 'kavineksith/ixmiqora-calc'
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install & audit
+        id: audit
+        continue-on-error: true
+        run: |
+          npm ci || npm install
+          npm audit --json > audit.json || true
+          echo "total=$(node -p "try{require('./audit.json').metadata.vulnerabilities.total}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: Close resolved security issues
+        if: steps.audit.outputs.total == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Audit clean (0 vulnerabilities). Closing resolved security/dependencies issues."
+          for label in security dependencies; do
+            gh issue list --state open --label "$label" --json number --jq '.[].number' | while read -r n; do
+              [ -z "$n" ] && continue
+              gh issue comment "$n" --body "Automatically closed: \`npm audit\` on \`main\` reports 0 vulnerabilities after the Auto Security Fix workflow merged. If this is still valid, reopen it with details." || true
+              gh issue close "$n" --reason completed || true
+            done
+          done
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Close Resolved Security Issues" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Vulnerabilities on main: ${{ steps.audit.outputs.total }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Issue closing: ${{ steps.audit.outputs.total == '0' && 'ran' || 'skipped (vulns remain)' }}" >> "$GITHUB_STEP_SUMMARY"

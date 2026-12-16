@@ -1,0 +1,42 @@
+version: 2
+# Dependabot keeps day-to-day dependency hygiene and stops alert pile-up by
+# grouping advisories into one PR. The Auto Security Fix workflow is the
+# autonomous "fix everything at once + auto-merge" layer on top of this.
+#
+# Remember to also enable Dependabot security updates once in the repo:
+#   Settings → Code security → Dependabot security updates = On
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "security"
+    groups:
+      # Collapse ALL security advisories into a single Dependabot PR — this is
+      # what stops "20+ open issues/PRs" from accumulating at the source.
+      security-fixes:
+        applies-to: security-updates
+        update-types:
+          - "patch"
+          - "minor"
+          - "major"
+      dev-version-bumps:
+        applies-to: version-updates
+        dependency-type: "development"
+        update-types:
+          - "patch"
+          - "minor"
+      prod-version-bumps:
+        applies-to: version-updates
+        dependency-type: "production"
+        update-types:
+          - "patch"
+          - "minor"

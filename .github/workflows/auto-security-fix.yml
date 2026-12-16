@@ -1,0 +1,219 @@
+# Auto Security Fix — fully autonomous dependency vulnerability remediation.
+#
+# What it does (no human in the loop):
+#   1. Detects every npm vulnerability in one pass (npm audit).
+#   2. Fixes them all at once: npm audit fix + targeted installs for any
+#      remaining fixable advisory (including semver-major bumps).
+#   3. Commits everything to a single dedicated branch.
+#   4. Runs the project's own CI commands (typecheck + test + build) inline,
+#      so a PR is only ever opened when the change is locally green.
+#   5. Opens (or updates) one PR and enables auto-merge (squash + delete branch).
+#      GitHub merges it automatically the moment the PR's required CI passes.
+#   6. If validation fails, opens a tracking issue instead of merging — the
+#      repository still never blocks on a person mid-flow.
+#
+# Trigger: daily at 06:00 UTC + manual "Run workflow" button.
+# Required repo settings (see README / guide):
+#   - Settings → Actions → General → Workflow permissions = "Read and write"
+#     AND tick "Allow GitHub Actions to create and approve pull requests".
+#   - Settings → General → Pull Requests → tick "Allow auto-merge".
+#   - Branch protection on `main`: do NOT require reviewer approval
+#     (required status checks are fine and recommended).
+
+name: Auto Security Fix
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: auto-security-fix
+  cancel-in-progress: false
+
+jobs:
+  fix-and-merge:
+    runs-on: ubuntu-latest
+    if: github.repository == 'kavineksith/ixmiqora-calc'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Configure Git bot identity
+        run: |
+          git config --global user.name  "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Create / reset fix branch
+        run: git checkout -B bot/auto-security-fix
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Baseline audit (before)
+        id: before
+        continue-on-error: true
+        run: |
+          npm audit --json > audit-before.json || true
+          echo "total=$(node -p "try{require('./audit-before.json').metadata.vulnerabilities.total}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+          echo "high=$(node -p "try{require('./audit-before.json').metadata.vulnerabilities.high}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+          echo "critical=$(node -p "try{require('./audit-before.json').metadata.vulnerabilities.critical}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: Apply all fixes at once
+        id: fix
+        run: |
+          set +e
+          # 1) Standard non-breaking remediation.
+          npm audit fix --json > fix-step1.json || true
+          # 2) Second pass picks up fixes unlocked by the first.
+          npm audit fix --json > fix-step2.json || true
+          # 3) Refresh transitive deps within their declared ranges.
+          npm update --no-audit || true
+          # 4) Targeted installs for any remaining advisory that has a known
+          #    fix version (incl. semver-major). Controlled, one package at a time.
+          npm audit --json > audit-mid.json || true
+          node <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { execSync } from "node:child_process";
+          let audit;
+          try { audit = JSON.parse(readFileSync("audit-mid.json", "utf8")); }
+          catch { process.exit(0); }
+          const vulns = audit.vulnerabilities ?? {};
+          for (const [name, info] of Object.entries(vulns)) {
+            const fa = info.fixAvailable;
+            if (!fa) { console.log(`skip (no fix available): ${name}`); continue; }
+            if (fa === true) { console.log(`already fixable by audit fix: ${name}`); continue; }
+            const target = `${fa.name}@${fa.version}`;
+            const major = fa.isSemVerMajor ? " [semver-major]" : "";
+            console.log(`targeted install: ${target}${major}`);
+            try {
+              execSync(`npm install ${target} --no-audit`, { stdio: "inherit" });
+            } catch (e) {
+              console.log(`  targeted install failed for ${name}: ${e.message}`);
+            }
+          }
+          NODE
+          # Final audit snapshot.
+          npm audit --json > audit-after.json || true
+          echo "total=$(node -p "try{require('./audit-after.json').metadata.vulnerabilities.total}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+          echo "remaining=$(node -p "try{require('./audit-after.json').metadata.vulnerabilities.total}catch{0}" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: Detect dependency changes
+        id: diff
+        run: |
+          if git diff --quiet -- package.json package-lock.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate (typecheck + test + build)
+        id: validate
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        run: npm run qa
+
+      - name: Commit & push fix branch
+        if: steps.diff.outputs.changed == 'true' && steps.validate.outcome == 'success'
+        run: |
+          git add package.json package-lock.json
+          git commit -m "chore(security): auto-fix npm vulnerabilities
+
+          - vulnerabilities before: ${{ steps.before.outputs.total }} (critical=${{ steps.before.outputs.critical }}, high=${{ steps.before.outputs.high }})
+          - vulnerabilities after:  ${{ steps.fix.outputs.remaining }}
+          - generated by Auto Security Fix workflow"
+          git push --force-with-lease origin bot/auto-security-fix
+
+      - name: Open / update PR + enable auto-merge
+        if: steps.diff.outputs.changed == 'true' && steps.validate.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "## 🔒 Automated security dependency update"
+            echo ""
+            echo "This PR was created automatically by the **Auto Security Fix** workflow."
+            echo "All npm vulnerabilities found in one audit pass were fixed together on a single branch."
+            echo ""
+            echo "| Metric | Value |"
+            echo "|---|---|"
+            echo "| Vulnerabilities before | ${{ steps.before.outputs.total }} (critical=${{ steps.before.outputs.critical }}, high=${{ steps.before.outputs.high }}) |"
+            echo "| Vulnerabilities after  | ${{ steps.fix.outputs.remaining }} |"
+            echo ""
+            echo "### Validation"
+            echo "- \`npm run qa\` (typecheck + vitest + build) passed locally before this PR was opened."
+            echo "- The repo's normal CI (Node 20 & 22 matrix) will re-run on this PR."
+            echo ""
+            echo "### What happens next"
+            echo "Auto-merge (squash, delete branch) is enabled. GitHub will merge this PR into \`main\`"
+            echo "the instant the required CI checks turn green — no manual approval needed."
+            echo ""
+            echo "After merge, GitHub re-scans the dependency graph and Dependabot alerts for the"
+            echo "fixed packages auto-resolve. A separate \`Close Resolved Security Issues\` workflow"
+            echo "also closes any open GitHub issues labelled \`security\`/\`dependencies\` once the audit is clean."
+          } > pr-body.md
+
+          PR_NUMBER=$(gh pr list --head bot/auto-security-fix --base main --state open --json number --jq '.[0].number')
+          if [ -z "$PR_NUMBER" ]; then
+            PR_NUMBER=$(gh pr create \
+              --base  main \
+              --head  bot/auto-security-fix \
+              --title "chore(security): auto-fix npm vulnerabilities" \
+              --body-file pr-body.md \
+              --label security --label dependencies --label automated)
+            PR_NUMBER=$(gh pr list --head bot/auto-security-fix --base main --state open --json number --jq '.[0].number')
+          else
+            gh pr edit "$PR_NUMBER" --body-file pr-body.md
+          fi
+          echo "PR_NUMBER=$PR_NUMBER" >> "$GITHUB_ENV"
+
+          # Mark the PR for auto-merge. GitHub completes it once checks pass.
+          gh pr merge "$PR_NUMBER" --auto --squash --delete-branch || \
+            gh pr merge "$PR_NUMBER" --squash --delete-branch || true
+
+      - name: Open tracking issue on validation failure
+        if: steps.diff.outputs.changed == 'true' && steps.validate.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "## ⚠️ Auto Security Fix — validation failed"
+            echo ""
+            echo "The workflow patched vulnerabilities but \`npm run qa\` did not pass, so the change was **not merged**."
+            echo "The fix is staged on branch \`bot/auto-security-fix\` for manual inspection."
+            echo ""
+            echo "| Metric | Value |"
+            echo "|---|---|"
+            echo "| Vulnerabilities before | ${{ steps.before.outputs.total }} |"
+            echo "| Vulnerabilities after  | ${{ steps.fix.outputs.remaining }} |"
+            echo ""
+            echo "Run details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > issue-body.md
+          gh issue create \
+            --title "Auto Security Fix: validation failed ($(date -u +%Y-%m-%d))" \
+            --body-file issue-body.md \
+            --label security --label auto-fix-failed || true
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Auto Security Fix summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Vulnerabilities before: ${{ steps.before.outputs.total }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Vulnerabilities after:  ${{ steps.fix.outputs.remaining }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dependency changes:     ${{ steps.diff.outputs.changed }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Validation:             ${{ steps.validate.outcome }}" >> "$GITHUB_STEP_SUMMARY"
